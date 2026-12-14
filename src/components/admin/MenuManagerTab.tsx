@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { Search, Plus, Trash2, Check, X } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, Check, X } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { Category, MenuItem, ModifierGroup } from '@/types/database';
 import { formatRupiah } from '@/utils/format';
@@ -23,9 +23,11 @@ export default function MenuManagerTab({
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('ALL');
 
+  // State Edit Harga Cepat (Inline)
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState<string>('');
 
+  // State Modal Tambah Menu Baru
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -34,6 +36,16 @@ export default function MenuManagerTab({
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([]);
   const [savingNew, setSavingNew] = useState(false);
 
+  // State Modal Edit Menu Lengkap
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editPrice, setEditPrice] = useState('0');
+  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editAvailable, setEditAvailable] = useState(true);
+  const [editGroupIds, setEditGroupIds] = useState<string[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const filtered = useMemo(() => {
     return menuItems.filter((m) => {
       const matchCat = catFilter === 'ALL' || m.category_id === catFilter;
@@ -41,6 +53,18 @@ export default function MenuManagerTab({
       return matchCat && matchText;
     });
   }, [menuItems, catFilter, search]);
+
+  const buildModifierLinksState = (groupIds: string[]) => {
+    return groupIds
+      .map((gid, idx) => {
+        const grp = modifierGroups.find((g) => g.id === gid);
+        return grp ? { sort_order: idx + 1, modifier_groups: grp } : null;
+      })
+      .filter(
+        (x): x is { sort_order: number; modifier_groups: ModifierGroup } =>
+          x !== null
+      );
+  };
 
   const toggleStock = async (item: MenuItem) => {
     const nextVal = !item.is_available;
@@ -111,7 +135,12 @@ export default function MenuManagerTab({
         await supabase.from('menu_modifier_links').insert(linksPayload);
       }
 
-      setMenuItems((prev) => [...prev, created as unknown as MenuItem]);
+      const newMenuRecord: MenuItem = {
+        ...(created as unknown as MenuItem),
+        menu_modifier_links: buildModifierLinksState(selectedGroupIds),
+      };
+
+      setMenuItems((prev) => [...prev, newMenuRecord]);
       setNewName('');
       setNewDesc('');
       setNewPrice('8000');
@@ -119,6 +148,69 @@ export default function MenuManagerTab({
       setIsAddOpen(false);
     }
     setSavingNew(false);
+  };
+
+  const openEditModal = (item: MenuItem) => {
+    setEditingItem(item);
+    setEditName(item.name);
+    setEditDesc(item.description ?? '');
+    setEditPrice(String(item.price));
+    setEditCategoryId(item.category_id);
+    setEditAvailable(item.is_available);
+
+    const linkedIds = (item.menu_modifier_links ?? [])
+      .map((l) => l.modifier_groups?.id)
+      .filter((id): id is string => Boolean(id));
+    setEditGroupIds(linkedIds);
+  };
+
+  const handleUpdateMenu = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editName.trim() || !editCategoryId) return;
+    setSavingEdit(true);
+
+    const priceNum = Math.max(0, parseInt(editPrice, 10) || 0);
+
+    const { data: updated, error } = await supabase
+      .from('menu_items')
+      .update({
+        category_id: editCategoryId,
+        name: editName.trim(),
+        description: editDesc.trim() || null,
+        price: priceNum,
+        is_available: editAvailable,
+      })
+      .eq('id', editingItem.id)
+      .select('*, categories ( id, name )')
+      .single();
+
+    if (!error && updated) {
+      await supabase
+        .from('menu_modifier_links')
+        .delete()
+        .eq('menu_item_id', editingItem.id);
+
+      if (editGroupIds.length > 0) {
+        const linksPayload = editGroupIds.map((gid, idx) => ({
+          menu_item_id: editingItem.id,
+          modifier_group_id: gid,
+          sort_order: idx + 1,
+        }));
+        await supabase.from('menu_modifier_links').insert(linksPayload);
+      }
+
+      const updatedRecord: MenuItem = {
+        ...(updated as unknown as MenuItem),
+        menu_modifier_links: buildModifierLinksState(editGroupIds),
+      };
+
+      setMenuItems((prev) =>
+        prev.map((m) => (m.id === editingItem.id ? updatedRecord : m))
+      );
+      setEditingItem(null);
+    }
+
+    setSavingEdit(false);
   };
 
   const handleDeleteMenu = async (item: MenuItem) => {
@@ -135,6 +227,7 @@ export default function MenuManagerTab({
 
   return (
     <div className="space-y-4">
+      {/* Toolbar Pencarian & Tambah */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="relative flex-1 max-w-xs">
@@ -172,6 +265,7 @@ export default function MenuManagerTab({
         </button>
       </div>
 
+      {/* Tabel Daftar Menu */}
       <div className="bg-white border border-[#E7E5E4] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -179,18 +273,27 @@ export default function MenuManagerTab({
               <tr className="border-b border-[#E7E5E4] bg-[#FAF8F5] text-[11px] font-bold uppercase tracking-wider text-[#57534E]">
                 <th className="py-3 px-4">Nama Menu</th>
                 <th className="py-3 px-4">Kategori</th>
-                <th className="py-3 px-4">Harga (Klik untuk Edit)</th>
+                <th className="py-3 px-4">Harga (Klik untuk Edit Cepat)</th>
                 <th className="py-3 px-4">Status Stok</th>
                 <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E7E5E4] text-sm">
               {filtered.map((item) => {
-                const isEditing = editingPriceId === item.id;
+                const isEditingPrice = editingPriceId === item.id;
+                const modifierCount = item.menu_modifier_links?.length ?? 0;
+
                 return (
                   <tr key={item.id} className="hover:bg-[#FAF8F5]/60">
                     <td className="py-3 px-4">
-                      <p className="font-bold text-[#1C1917]">{item.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-bold text-[#1C1917]">{item.name}</p>
+                        {modifierCount > 0 && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FAF8F5] border border-[#E7E5E4] text-[#57534E]">
+                            {modifierCount} varian
+                          </span>
+                        )}
+                      </div>
                       {item.description && (
                         <p className="text-xs text-[#78716C] line-clamp-1">
                           {item.description}
@@ -203,7 +306,7 @@ export default function MenuManagerTab({
                       </span>
                     </td>
                     <td className="py-3 px-4">
-                      {isEditing ? (
+                      {isEditingPrice ? (
                         <div className="inline-flex items-center gap-1">
                           <input
                             type="number"
@@ -263,14 +366,25 @@ export default function MenuManagerTab({
                       </button>
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteMenu(item)}
-                        className="p-1.5 text-[#A8A29E] hover:text-[#B91C1C] rounded"
-                        title="Hapus menu"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#44403C] hover:text-[#9A3412] hover:bg-[#FAF8F5] border border-[#E7E5E4] rounded-lg transition-colors"
+                          title="Edit detail menu"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteMenu(item)}
+                          className="p-1.5 text-[#A8A29E] hover:text-[#B91C1C] rounded-lg transition-colors"
+                          title="Hapus menu"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -280,6 +394,7 @@ export default function MenuManagerTab({
         </div>
       </div>
 
+      {/* Modal Tambah Menu Baru */}
       {isAddOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
@@ -393,6 +508,146 @@ export default function MenuManagerTab({
                 className="px-4 py-2 rounded-lg bg-[#9A3412] text-white text-xs font-bold"
               >
                 {savingNew ? 'Menyimpan...' : 'Simpan Menu'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Edit Menu Lengkap */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleUpdateMenu}
+            className="bg-white border border-[#E7E5E4] rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-[#E7E5E4] pb-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9A3412]">
+                  Edit Detail Menu
+                </p>
+                <h3 className="text-base font-bold text-[#1C1917]">
+                  {editingItem.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="p-1 text-[#78716C] hover:text-[#1C1917]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Kategori</label>
+                <select
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#D6D3D1] bg-white"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Nama Menu</label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#D6D3D1]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Harga (Rp)</label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  value={editPrice}
+                  onChange={(e) => setEditPrice(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-[#D6D3D1]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Deskripsi Singkat</label>
+                <input
+                  type="text"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  placeholder="Keterangan menu..."
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#D6D3D1]"
+                />
+              </div>
+
+              <div className="pt-1">
+                <label className="flex items-center justify-between p-3 rounded-lg border border-[#E7E5E4] bg-[#FAF8F5] cursor-pointer">
+                  <span className="text-xs font-semibold text-[#1C1917]">
+                    Status Ketersediaan Stok
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editAvailable}
+                    onChange={(e) => setEditAvailable(e.target.checked)}
+                    className="w-4 h-4 accent-[#9A3412]"
+                  />
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  Grup Varian &amp; Toping Terhubung
+                </label>
+                <div className="max-h-40 overflow-y-auto border border-[#E7E5E4] rounded-lg p-2.5 space-y-1.5">
+                  {modifierGroups.map((g) => {
+                    const checked = editGroupIds.includes(g.id);
+                    return (
+                      <label
+                        key={g.id}
+                        className="flex items-center gap-2 text-xs cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setEditGroupIds((prev) =>
+                              checked
+                                ? prev.filter((id) => id !== g.id)
+                                : [...prev, g.id]
+                            )
+                          }
+                        />
+                        <span>{g.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="px-4 py-2 rounded-lg border border-[#D6D3D1] text-xs font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="px-4 py-2 rounded-lg bg-[#1C1917] hover:bg-[#292524] text-white text-xs font-bold"
+              >
+                {savingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>
             </div>
           </form>
