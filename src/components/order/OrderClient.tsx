@@ -51,7 +51,7 @@ interface OrderClientProps {
   initialMenuItems: MenuItem[];
 }
 
-const RECOMMENDED_NAMES = [
+const DEFAULT_RECOMMENDED_NAMES = [
   'Magelangan',
   'Mie Dok Dok',
   'Nutrisari All + Susu',
@@ -67,6 +67,21 @@ export default function OrderClient({
   const storageKey = `queens_cafe_order_meja_${table.table_number}`;
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>(initialMenuItems);
+  const [topMenuIds, setTopMenuIds] = useState<string[]>([]);
+
+useEffect(() => {
+  const fetchTopMenus = async () => {
+    const { data, error } = await supabase.rpc('get_top_ordered_menus', {
+      limit_count: 8,
+    });
+    if (!error && Array.isArray(data)) {
+      setTopMenuIds(
+        data.map((row: { menu_item_id: string }) => row.menu_item_id)
+      );
+    }
+  };
+  fetchTopMenus();
+}, [supabase]);
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModifierItem, setActiveModifierItem] = useState<MenuItem | null>(null);
@@ -177,23 +192,40 @@ export default function OrderClient({
 
   // Item rekomendasi 2x2 pada bagian SERING DIPESAN
   const recommendedItems = useMemo(() => {
-    const picked: MenuItem[] = [];
-    for (const targetName of RECOMMENDED_NAMES) {
-      const found = menuItems.find(
-        (m) => m.name.toLowerCase() === targetName.toLowerCase()
-      );
-      if (found) picked.push(found);
+  const picked: MenuItem[] = [];
+
+  // 1. Prioritaskan menu terlaris dari riwayat penjualan lunas
+  for (const topId of topMenuIds) {
+    const found = menuItems.find((m) => m.id === topId && m.is_available);
+    if (found && !picked.some((p) => p.id === found.id)) {
+      picked.push(found);
     }
-    if (picked.length < 4) {
-      for (const item of menuItems) {
-        if (!picked.some((p) => p.id === item.id)) {
-          picked.push(item);
-        }
-        if (picked.length === 4) break;
-      }
+    if (picked.length === 4) return picked;
+  }
+
+  // 2. Lengkapi dari daftar rekomendasi bawaan jika transaksi belum 4 menu
+  for (const targetName of DEFAULT_RECOMMENDED_NAMES) {
+    const found = menuItems.find(
+      (m) =>
+        m.is_available &&
+        m.name.toLowerCase() === targetName.toLowerCase()
+    );
+    if (found && !picked.some((p) => p.id === found.id)) {
+      picked.push(found);
     }
-    return picked.slice(0, 4);
-  }, [menuItems]);
+    if (picked.length === 4) return picked;
+  }
+
+  // 3. Cadangan terakhir dari katalog yang tersedia
+  for (const item of menuItems) {
+    if (item.is_available && !picked.some((p) => p.id === item.id)) {
+      picked.push(item);
+    }
+    if (picked.length === 4) break;
+  }
+
+  return picked.slice(0, 4);
+}, [menuItems, topMenuIds]);
 
   const filteredMenu = useMemo(() => {
     return menuItems.filter((item) => {
