@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { Search, Plus, Pencil, Trash2, Check, X } from 'lucide-react';
+import { Search, Plus, Pencil, Trash2, Check, X, SlidersHorizontal } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { Category, MenuItem, ModifierGroup } from '@/types/database';
+import { Category, MenuItem, ModifierGroup, ModifierOption } from '@/types/database';
 import { formatRupiah } from '@/utils/format';
 
 interface MenuManagerTabProps {
@@ -20,6 +20,7 @@ export default function MenuManagerTab({
   modifierGroups,
 }: MenuManagerTabProps) {
   const supabase = useMemo(() => createClient(), []);
+  const [groups, setGroups] = useState<ModifierGroup[]>(modifierGroups);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('ALL');
 
@@ -46,6 +47,16 @@ export default function MenuManagerTab({
   const [editGroupIds, setEditGroupIds] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // State Modal Kelola Grup Varian & Opsi
+  const [isVariantModalOpen, setIsVariantModalOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupRequired, setNewGroupRequired] = useState(true);
+  const [newGroupMax, setNewGroupMax] = useState('1');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [optionDrafts, setOptionDrafts] = useState<
+    Record<string, { name: string; extra_price: string }>
+  >({});
+
   const filtered = useMemo(() => {
     return menuItems.filter((m) => {
       const matchCat = catFilter === 'ALL' || m.category_id === catFilter;
@@ -57,7 +68,7 @@ export default function MenuManagerTab({
   const buildModifierLinksState = (groupIds: string[]) => {
     return groupIds
       .map((gid, idx) => {
-        const grp = modifierGroups.find((g) => g.id === gid);
+        const grp = groups.find((g) => g.id === gid);
         return grp ? { sort_order: idx + 1, modifier_groups: grp } : null;
       })
       .filter(
@@ -225,9 +236,94 @@ export default function MenuManagerTab({
     }
   };
 
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim()) return;
+    setCreatingGroup(true);
+
+    const maxSel = Math.max(1, parseInt(newGroupMax, 10) || 1);
+    const { data, error } = await supabase
+      .from('modifier_groups')
+      .insert({
+        name: newGroupName.trim(),
+        is_required: newGroupRequired,
+        max_select: maxSel,
+        sort_order: groups.length + 1,
+      })
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      setGroups((prev) => [
+        ...prev,
+        { ...(data as ModifierGroup), modifier_options: [] },
+      ]);
+      setNewGroupName('');
+      setNewGroupMax('1');
+    }
+    setCreatingGroup(false);
+  };
+
+  const handleAddOption = async (groupId: string) => {
+    const draft = optionDrafts[groupId];
+    if (!draft || !draft.name.trim()) return;
+
+    const extra = Math.max(0, parseInt(draft.extra_price || '0', 10) || 0);
+    const targetGroup = groups.find((g) => g.id === groupId);
+    const sortOrder = (targetGroup?.modifier_options?.length ?? 0) + 1;
+
+    const { data, error } = await supabase
+      .from('modifier_options')
+      .insert({
+        group_id: groupId,
+        name: draft.name.trim(),
+        extra_price: extra,
+        sort_order: sortOrder,
+      })
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      const newOpt = data as ModifierOption;
+      setGroups((prev) =>
+        prev.map((g) =>
+          g.id === groupId
+            ? { ...g, modifier_options: [...(g.modifier_options ?? []), newOpt] }
+            : g
+        )
+      );
+      setOptionDrafts((prev) => ({
+        ...prev,
+        [groupId]: { name: '', extra_price: '0' },
+      }));
+    }
+  };
+
+  const handleDeleteOption = async (groupId: string, optionId: string) => {
+    const { error } = await supabase
+      .from('modifier_options')
+      .delete()
+      .eq('id', optionId);
+
+    if (!error) {
+      setGroups((prev) =>
+        prev.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                modifier_options: (g.modifier_options ?? []).filter(
+                  (o) => o.id !== optionId
+                ),
+              }
+            : g
+        )
+      );
+    }
+  };
+
   return (
     <div className="space-y-4">
-      {/* Toolbar Pencarian & Tambah */}
+      {/* Toolbar Pencarian, Kelola Varian & Tambah Menu */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
           <div className="relative flex-1 max-w-xs">
@@ -255,14 +351,25 @@ export default function MenuManagerTab({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsAddOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-bold transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Tambah Menu Baru
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsVariantModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D6D3D1] bg-white hover:bg-[#FAF8F5] text-[#1C1917] text-xs font-bold transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#9A3412]" />
+            Kelola Varian &amp; Toping
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsAddOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-bold transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Tambah Menu Baru
+          </button>
+        </div>
       </div>
 
       {/* Tabel Daftar Menu */}
@@ -435,7 +542,7 @@ export default function MenuManagerTab({
                   required
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Contoh: Kopi Susu Gula Aren"
+                  placeholder="Contoh: Indomie Goreng Spesial"
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#D6D3D1]"
                 />
               </div>
@@ -468,7 +575,7 @@ export default function MenuManagerTab({
                   Hubungkan Grup Varian &amp; Toping
                 </label>
                 <div className="max-h-36 overflow-y-auto border border-[#E7E5E4] rounded-lg p-2.5 space-y-1.5">
-                  {modifierGroups.map((g) => {
+                  {groups.map((g) => {
                     const checked = selectedGroupIds.includes(g.id);
                     return (
                       <label
@@ -608,7 +715,7 @@ export default function MenuManagerTab({
                   Grup Varian &amp; Toping Terhubung
                 </label>
                 <div className="max-h-40 overflow-y-auto border border-[#E7E5E4] rounded-lg p-2.5 space-y-1.5">
-                  {modifierGroups.map((g) => {
+                  {groups.map((g) => {
                     const checked = editGroupIds.includes(g.id);
                     return (
                       <label
@@ -651,6 +758,173 @@ export default function MenuManagerTab({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal Kelola Grup Varian & Toping */}
+      {isVariantModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-[#E7E5E4] rounded-2xl max-w-2xl w-full p-5 space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-[#E7E5E4] pb-3">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9A3412]">
+                  Master Opsi Menu
+                </p>
+                <h3 className="text-base font-bold text-[#1C1917]">
+                  Kelola Grup Varian &amp; Toping
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsVariantModalOpen(false)}
+                className="p-1 text-[#78716C] hover:text-[#1C1917]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Form Buat Grup Baru */}
+            <form
+              onSubmit={handleCreateGroup}
+              className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#E7E5E4] grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+            >
+              <div className="sm:col-span-5">
+                <label className="block text-[11px] font-bold mb-1">
+                  Nama Grup Varian Baru
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="Contoh: Varian Rasa Indomie"
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-[#D6D3D1] bg-white"
+                />
+              </div>
+
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] font-bold mb-1">
+                  Maks. Pilihan
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={newGroupMax}
+                  onChange={(e) => setNewGroupMax(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[#D6D3D1] bg-white"
+                />
+              </div>
+
+              <div className="sm:col-span-2 flex items-center h-8">
+                <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newGroupRequired}
+                    onChange={(e) => setNewGroupRequired(e.target.checked)}
+                    className="accent-[#9A3412]"
+                  />
+                  <span>Wajib</span>
+                </label>
+              </div>
+
+              <div className="sm:col-span-2">
+                <button
+                  type="submit"
+                  disabled={creatingGroup}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#9A3412] text-white text-xs font-bold"
+                >
+                  {creatingGroup ? '...' : '+ Grup'}
+                </button>
+              </div>
+            </form>
+
+            {/* Daftar Grup & Opsi di Dalamnya */}
+            <div className="overflow-y-auto space-y-3 pr-1 flex-1">
+              {groups.map((group) => {
+                const draft = optionDrafts[group.id] ?? {
+                  name: '',
+                  extra_price: '0',
+                };
+                return (
+                  <div
+                    key={group.id}
+                    className="border border-[#E7E5E4] rounded-xl p-3.5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-bold text-[#1C1917]">
+                          {group.name}
+                        </h4>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FAF8F5] border border-[#E7E5E4] text-[#57534E]">
+                          {group.is_required ? 'Wajib' : 'Opsional'} • Maks {group.max_select}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {(group.modifier_options ?? []).map((opt) => (
+                        <span
+                          key={opt.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAF8F5] border border-[#E7E5E4] text-xs"
+                        >
+                          <span className="font-medium">{opt.name}</span>
+                          {opt.extra_price > 0 && (
+                            <span className="font-mono text-[11px] text-[#9A3412]">
+                              +{formatRupiah(opt.extra_price)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOption(group.id, opt.id)}
+                            className="text-[#A8A29E] hover:text-[#B91C1C]"
+                            title="Hapus opsi"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={draft.name}
+                        onChange={(e) =>
+                          setOptionDrafts((prev) => ({
+                            ...prev,
+                            [group.id]: { ...draft, name: e.target.value },
+                          }))
+                        }
+                        placeholder="Nama opsi baru (misal: Indomie Tori Kara)..."
+                        className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-[#D6D3D1]"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={draft.extra_price}
+                        onChange={(e) =>
+                          setOptionDrafts((prev) => ({
+                            ...prev,
+                            [group.id]: { ...draft, extra_price: e.target.value },
+                          }))
+                        }
+                        placeholder="Harga +"
+                        className="w-24 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[#D6D3D1]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddOption(group.id)}
+                        className="px-3 py-1.5 rounded-lg bg-[#1C1917] text-white text-xs font-bold"
+                      >
+                        + Opsi
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>
