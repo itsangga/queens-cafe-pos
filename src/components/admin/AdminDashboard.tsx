@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   UtensilsCrossed,
@@ -12,6 +12,7 @@ import {
   VolumeX,
   LogOut,
   BellRing,
+  RefreshCw,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -54,6 +55,12 @@ export default function AdminDashboard({
   const [tables, setTables] = useState<CafeTable[]>(initialTables);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [latestAlertCode, setLatestAlertCode] = useState<string | null>(null);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const knownOrderIdsRef = useRef<Set<string>>(
+    new Set(initialOrders.map((o) => o.id))
+  );
 
   const playKitchenBell = useCallback(() => {
     if (!soundEnabled || typeof window === 'undefined') return;
@@ -86,72 +93,84 @@ export default function AdminDashboard({
     }
   }, [soundEnabled]);
 
-  const fetchFullOrder = useCallback(
-    async (orderId: string) => {
-      const { data } = await supabase
+  const syncAllOrders = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setIsSyncing(true);
+      const { data, error } = await supabase
         .from('orders')
         .select('*, order_items (*)')
-        .eq('id', orderId)
-        .single();
+        .order('created_at', { ascending: false })
+        .limit(200);
 
-      if (data) {
-        const fullOrder = data as unknown as Order;
-        setOrders((prev) => {
-          const exists = prev.some((o) => o.id === fullOrder.id);
-          if (exists) {
-            return prev.map((o) => (o.id === fullOrder.id ? fullOrder : o));
-          }
-          return [fullOrder, ...prev];
-        });
+      if (!error && data) {
+        const fetchedOrders = data as unknown as Order[];
+        const newlyArrived = fetchedOrders.filter(
+          (o) => !knownOrderIdsRef.current.has(o.id)
+        );
+
+        if (newlyArrived.length > 0) {
+          newlyArrived.forEach((o) => knownOrderIdsRef.current.add(o.id));
+          const newest = newlyArrived[0];
+          setLatestAlertCode(
+            `${newest.order_code} (Meja ${newest.table_number})`
+          );
+          playKitchenBell();
+        }
+
+        setOrders(fetchedOrders);
       }
+      if (showSpinner) setIsSyncing(false);
     },
-    [supabase]
+    [supabase, playKitchenBell]
   );
 
+  // Jalur 1: Supabase Realtime WebSocket
   useEffect(() => {
     const channel = supabase
       .channel('admin-orders-realtime')
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'orders' },
-        (payload) => {
-          const newOrder = payload.new as Order;
-          setLatestAlertCode(
-            `${newOrder.order_code} (Meja #${newOrder.table_number})`
-          );
-          playKitchenBell();
-
+        { event: '*', schema: 'public', table: 'orders' },
+        () => {
           setTimeout(() => {
-            fetchFullOrder(newOrder.id);
-          }, 350);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'orders' },
-        (payload) => {
-          const updated = payload.new as Order;
-          setOrders((prev) =>
-            prev.map((o) =>
-              o.id === updated.id ? { ...o, ...updated } : o
-            )
-          );
+            syncAllOrders(false);
+          }, 300);
         }
       )
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'order_items' },
-        (payload) => {
-          const item = payload.new as { order_id: string };
-          fetchFullOrder(item.order_id);
+        () => {
+          syncAllOrders(false);
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        setRealtimeConnected(status === 'SUBSCRIBED');
+      });
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [supabase, playKitchenBell, fetchFullOrder]);
+  }, [supabase, syncAllOrders]);
+
+  // Jalur 2: Auto-Sync cadangan setiap 5 detik dan saat tab kembali aktif
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      syncAllOrders(false);
+    }, 5000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllOrders(false);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [syncAllOrders]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -176,9 +195,19 @@ export default function AdminDashboard({
                 <h1 className="text-base font-bold tracking-tight">
                   Queen&apos;s Cafe POS
                 </h1>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                    realtimeConnected
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                      realtimeConnected ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  {realtimeConnected ? 'Live Sync' : 'Auto Sync 5d'}
                 </span>
               </div>
               <p className="text-[11px] text-[#78716C] hidden sm:block">
@@ -188,6 +217,20 @@ export default function AdminDashboard({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => syncAllOrders(true)}
+              title="Segarkan pesanan sekarang"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D6D3D1] bg-white hover:bg-[#F5F5F4] text-xs font-semibold text-[#1C1917]"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[#9A3412] ${
+                  isSyncing ? 'animate-spin' : ''
+                }`}
+              />
+              <span className="hidden sm:inline">Sync</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
