@@ -9,10 +9,15 @@ import {
   XCircle,
   Bell,
   X,
+  Send,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { Order, OrderStatus, PaymentStatus } from '@/types/database';
-import { CAFE_WA_DISPLAY, formatRupiah } from '@/utils/format';
+import {
+  buildCustomerWhatsAppUrl,
+  CAFE_WA_DISPLAY,
+  formatRupiah,
+} from '@/utils/format';
 
 interface OrdersBoardTabProps {
   orders: Order[];
@@ -29,6 +34,9 @@ export default function OrdersBoardTab({
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'COMPLETED' | 'ALL'>('ACTIVE');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [waStatusMap, setWaStatusMap] = useState<
+    Record<string, 'SENDING' | 'SENT' | 'MANUAL'>
+  >({});
 
   const filteredOrders = useMemo(() => {
     return orders.filter((order) => {
@@ -42,11 +50,35 @@ export default function OrdersBoardTab({
     });
   }, [orders, statusFilter]);
 
+  const triggerAutoWhatsAppReceipt = async (order: Order) => {
+    if (!order.customer_wa || !order.customer_wa.trim()) return;
+
+    setWaStatusMap((prev) => ({ ...prev, [order.id]: 'SENDING' }));
+    try {
+      const res = await fetch('/api/whatsapp/receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: order.id }),
+      });
+      const result = await res.json();
+      if (result.sent) {
+        setWaStatusMap((prev) => ({ ...prev, [order.id]: 'SENT' }));
+      } else {
+        setWaStatusMap((prev) => ({ ...prev, [order.id]: 'MANUAL' }));
+      }
+    } catch {
+      setWaStatusMap((prev) => ({ ...prev, [order.id]: 'MANUAL' }));
+    }
+  };
+
   const updateOrderFields = async (
     orderId: string,
     patch: Partial<{ payment_status: PaymentStatus; order_status: OrderStatus }>
   ) => {
     setUpdatingId(orderId);
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const wasUnpaid = targetOrder?.payment_status !== 'PAID';
+
     const { error } = await supabase
       .from('orders')
       .update(patch)
@@ -56,6 +88,15 @@ export default function OrdersBoardTab({
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o))
       );
+
+      // Kirim struk WA otomatis saat status berubah menjadi PAID dan nomor WA diisi
+      if (
+        patch.payment_status === 'PAID' &&
+        wasUnpaid &&
+        targetOrder?.customer_wa
+      ) {
+        triggerAutoWhatsAppReceipt({ ...targetOrder, ...patch });
+      }
     }
     setUpdatingId(null);
   };
@@ -139,6 +180,8 @@ export default function OrdersBoardTab({
               hour: '2-digit',
               minute: '2-digit',
             });
+            const customerWaUrl = buildCustomerWhatsAppUrl(order);
+            const waState = waStatusMap[order.id];
 
             return (
               <div
@@ -150,7 +193,7 @@ export default function OrdersBoardTab({
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-sm font-extrabold px-2.5 py-1 rounded bg-[#1C1917] text-white">
-                          MEJA #{String(order.table_number).padStart(2, '0')}
+                          MEJA {String(order.table_number).padStart(2, '0')}
                         </span>
                         <span
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
@@ -168,6 +211,21 @@ export default function OrdersBoardTab({
                       <p className="text-sm font-bold text-[#1C1917]">
                         Pemesan: {order.customer_name}
                       </p>
+                      {order.customer_wa && (
+                        <p className="text-[11px] font-mono text-[#57534E] mt-0.5">
+                          WA: {order.customer_wa}
+                          {waState === 'SENT' && (
+                            <span className="ml-1.5 font-sans font-bold text-emerald-700">
+                              ✓ Struk terkirim
+                            </span>
+                          )}
+                          {waState === 'SENDING' && (
+                            <span className="ml-1.5 font-sans text-amber-700">
+                              Mengirim struk...
+                            </span>
+                          )}
+                        </p>
+                      )}
                     </div>
 
                     <button
@@ -230,6 +288,20 @@ export default function OrdersBoardTab({
                         <CheckCircle2 className="w-4 h-4" />
                         Konfirmasi Bayar (Lunas)
                       </button>
+                    )}
+
+                    {isPaid && customerWaUrl && (
+                      <a
+                        href={customerWaUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="col-span-2 py-2 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {waState === 'SENT'
+                          ? 'Kirim Ulang Struk ke WA Pelanggan'
+                          : 'Kirim Struk ke WA Pelanggan'}
+                      </a>
                     )}
 
                     {order.order_status === 'PENDING' && (
@@ -307,7 +379,7 @@ export default function OrdersBoardTab({
               </div>
               <div className="border-b border-dashed border-black pb-2 space-y-0.5">
                 <p>Order : {receiptOrder.order_code}</p>
-                <p>Meja  : Meja #{receiptOrder.table_number}</p>
+                <p>Meja  : Meja {receiptOrder.table_number}</p>
                 <p>Nama  : {receiptOrder.customer_name}</p>
                 <p>Bayar : {receiptOrder.payment_method} ({receiptOrder.payment_status})</p>
               </div>
