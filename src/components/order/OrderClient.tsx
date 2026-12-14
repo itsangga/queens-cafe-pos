@@ -352,7 +352,7 @@ export default function OrderClient({
                 </h1>
                 <div className="flex items-center gap-1.5 mt-1">
                   <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-[#FDF4EE] text-[#9A3412] border border-[#F5D6C3]">
-                    MEJA #{String(table.table_number).padStart(2, '0')}
+                    MEJA{String(table.table_number).padStart(2, '0')}
                   </span>
                   <span className="text-[11px] font-medium text-[#78716C]">
                     Dine-In
@@ -658,7 +658,7 @@ export default function OrderClient({
                   <p className="text-[11px] text-[#D6D3D1]">
                     Lihat Keranjang &amp; Checkout
                   </p>
-                  <p className="text-sm font-bold">Meja #{table.table_number}</p>
+                  <p className="text-sm font-bold">MEJA{table.table_number}</p>
                 </div>
               </div>
               <span className="font-mono text-base font-extrabold">
@@ -692,7 +692,7 @@ export default function OrderClient({
                 Kembali ke Menu
               </button>
               <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-[#FDF4EE] text-[#9A3412] border border-[#F5D6C3]">
-                MEJA #{String(table.table_number).padStart(2, '0')}
+                Meja{String(table.table_number).padStart(2, '0')}
               </span>
             </div>
 
@@ -860,7 +860,7 @@ export default function OrderClient({
                 Kembali ke Menu
               </button>
               <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-[#1C1917] text-white">
-                Meja #{String(table.table_number).padStart(2, '0')}
+                Meja{String(table.table_number).padStart(2, '0')}
               </span>
             </header>
 
@@ -875,7 +875,7 @@ export default function OrderClient({
                   </h2>
                   <p className="text-xs text-[#78716C] leading-relaxed">
                     Silakan pilih menu makanan atau minuman terlebih dahulu untuk
-                    membuat pesanan dari Meja #{table.table_number}.
+                    membuat pesanan dari Meja{table.table_number}.
                   </p>
                   <button
                     type="button"
@@ -1036,7 +1036,7 @@ export default function OrderClient({
                                     : 'text-[#A8A29E]'
                                 }`}
                               >
-                                Siap Diantar ke Meja #{table.table_number}
+                                Siap Diantar ke Meja{table.table_number}
                               </p>
                               <p className="text-xs text-[#78716C]">
                                 Selamat menikmati hidangan Anda
